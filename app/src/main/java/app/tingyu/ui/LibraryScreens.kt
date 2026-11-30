@@ -15,6 +15,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -23,6 +24,7 @@ import androidx.compose.ui.unit.dp
 import app.tingyu.model.*
 import app.tingyu.BuildConfig
 import app.tingyu.R
+import app.tingyu.sharing.canShareInstalledApk
 
 @Composable
 internal fun LibraryScreen(state: AppUiState, actions: AppActions) {
@@ -77,6 +79,7 @@ internal fun LibraryScreen(state: AppUiState, actions: AppActions) {
             items(visible, key = { it.track.id }) { local ->
                 TrackRow(local.track, saved = true, playing = state.playback.track?.id == local.track.id,
                     onPlay = { actions.play(local.track, visible.map { it.track }) }) {
+                    SongCommentsButton(local.track, actions)
                     ActionIcon(Icons.Rounded.Share, "分享 ${local.track.title}") { actions.shareMusic(local.track) }
                     ActionIcon(Icons.Rounded.DeleteOutline, "删除 ${local.track.title}", enabled = !state.libraryWorking && state.deletingLocalId == null) {
                         actions.dismissLocalDeleteError(); deleteTarget = local
@@ -192,10 +195,12 @@ private fun DownloadCard(task: DownloadTask, actions: AppActions) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun AccountScreen(state: AppUiState, actions: AppActions) {
     var confirmLogout by remember { mutableStateOf(false) }
     var guideVisible by rememberSaveable { mutableStateOf(false) }
+    var shareVisible by rememberSaveable { mutableStateOf(false) }
     val account = state.session.account
     LazyColumn(Modifier.fillMaxSize().testTag("account_list"), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         item {
@@ -240,13 +245,20 @@ internal fun AccountScreen(state: AppUiState, actions: AppActions) {
             }
         }
         item {
-            OutlinedButton(onClick = {
-                actions.chooseLinkSource(MusicSource.BILIBILI)
-                actions.tab(AppTab.PARSE)
-            }) {
-                Icon(Icons.Rounded.PlaylistPlay, contentDescription = null)
-                Spacer(Modifier.width(6.dp))
-                Text("导入收藏夹链接")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { shareVisible = true }) {
+                    Icon(Icons.Rounded.Share, contentDescription = null)
+                    Spacer(Modifier.width(6.dp))
+                    Text("分享应用")
+                }
+                OutlinedButton(onClick = {
+                    actions.chooseLinkSource(MusicSource.BILIBILI)
+                    actions.tab(AppTab.PARSE)
+                }) {
+                    Icon(Icons.Rounded.PlaylistPlay, contentDescription = null)
+                    Spacer(Modifier.width(6.dp))
+                    Text("导入收藏夹链接")
+                }
             }
         }
         item(key = "download_folder") { DownloadFolderCard(state, actions) }
@@ -285,6 +297,19 @@ internal fun AccountScreen(state: AppUiState, actions: AppActions) {
         guideVisible = false
         actions.tab(AppTab.PARSE)
     })
+    if (shareVisible) {
+        val context = LocalContext.current
+        val hasApk = remember(context) { canShareInstalledApk(context) }
+        AlertDialog(onDismissRequest = { shareVisible = false }, title = { Text("分享微乐") }, text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (hasApk) Button(onClick = { shareVisible = false; actions.shareApp(true) },
+                    modifier = Modifier.fillMaxWidth()) { Text("发送当前安装包 · ${BuildConfig.VERSION_NAME}") }
+                else Text("当前安装方式支持分享官方下载链接。", style = MaterialTheme.typography.bodyMedium)
+                OutlinedButton(onClick = { shareVisible = false; actions.shareApp(false) },
+                    modifier = Modifier.fillMaxWidth()) { Text("分享官方下载链接") }
+            }
+        }, confirmButton = { TextButton(onClick = { shareVisible = false }) { Text("取消") } })
+    }
     if (confirmLogout) {
         AlertDialog(onDismissRequest = { confirmLogout = false }, title = { Text("退出哔哩哔哩账号？") },
             text = { Text("当前登录会话和私密列表将被清除。已下载的音乐会保留，你仍然可以匿名使用。") },

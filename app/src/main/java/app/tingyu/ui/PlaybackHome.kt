@@ -13,6 +13,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.tingyu.R
 import app.tingyu.model.AppActions
@@ -34,14 +36,14 @@ internal fun PlaybackHome(state: AppUiState, actions: AppActions) {
     val songs = remember(state.library) { state.library.map { it.track } }
     Column(Modifier.fillMaxSize()) {
         TingYuTheme(player = true) {
-            Surface(color = MaterialTheme.colorScheme.surface) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    BrandIcon(44.dp)
-                    Spacer(Modifier.width(12.dp))
-                    Text(stringResource(R.string.app_name), Modifier.weight(1f), style = MaterialTheme.typography.headlineLarge)
+            PlaybackTitleBar(sideWidth = 96.dp,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                leading = {
                     TextButton(onClick = { guide = true }) { Text("使用说明") }
-                }
+                },
+                trailing = { PlaybackBrand(44.dp) }) {
+                Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineLarge,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         LazyColumn(Modifier.fillMaxSize().testTag("playback_home"), contentPadding = PaddingValues(20.dp),
@@ -84,4 +86,23 @@ internal fun PlaybackHome(state: AppUiState, actions: AppActions) {
         }
     }
     if (guide) UsageGuide(onDismiss = { guide = false }, onParse = { guide = false; openParse() })
+}
+
+@Composable
+internal fun PlaybackBrand(size: Dp) {
+    Box(Modifier.testTag("playback_brand")) { BrandIcon(size) }
+}
+
+@Composable
+internal fun PlaybackTitleBar(sideWidth: Dp, modifier: Modifier = Modifier, leading: @Composable () -> Unit,
+    trailing: @Composable () -> Unit, title: @Composable () -> Unit) {
+    Surface(color = MaterialTheme.colorScheme.surface) {
+        Box(Modifier.fillMaxWidth().testTag("playback_title_bar").then(modifier).heightIn(min = 48.dp)) {
+            Box(Modifier.align(Alignment.CenterStart).widthIn(max = sideWidth)) { leading() }
+            // Center against the entire bar, even when only the trailing side has actions.
+            Box(Modifier.align(Alignment.Center).fillMaxWidth().padding(horizontal = sideWidth),
+                contentAlignment = Alignment.Center) { title() }
+            Box(Modifier.align(Alignment.CenterEnd).widthIn(max = sideWidth)) { trailing() }
+        }
+    }
 }

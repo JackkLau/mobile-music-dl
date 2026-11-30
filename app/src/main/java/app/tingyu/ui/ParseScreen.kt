@@ -99,6 +99,7 @@ internal fun ParseScreen(state: AppUiState, actions: AppActions) {
                         if (song.id in savedIds) Button(onClick = { actions.play(song, listOf(song)) }) { Text("播放已下载歌曲") }
                         else Button(onClick = { actions.download(listOf(song)) }) { Text("下载到手机") }
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            TextButton(onClick = { actions.openComments(song, followPlayback = false) }) { Text("歌曲评论") }
                             TextButton(onClick = { actions.shareMusic(song) }) {
                                 Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
@@ -160,6 +161,7 @@ internal fun ParseScreen(state: AppUiState, actions: AppActions) {
                 TrackRow(track, track.id in savedIds, state.playback.track?.id == track.id,
                     onPlay = { actions.play(track, result.tracks) }, selected = track.id in selected,
                     onSelect = { selected = if (track.id in selected) selected - track.id else selected + track.id }) {
+                    SongCommentsButton(track, actions)
                     ActionIcon(if (track.id in savedIds) Icons.Rounded.DownloadDone else Icons.Rounded.Download,
                         if (track.id in savedIds) "${track.title} 已下载" else "下载 ${track.title}", enabled = track.id !in savedIds) {
                         actions.download(listOf(track))

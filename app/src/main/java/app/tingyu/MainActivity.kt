@@ -30,6 +30,7 @@ import app.tingyu.download.DownloadFolders
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import app.tingyu.model.Track
 import app.tingyu.sharing.musicShareIntent
+import app.tingyu.sharing.appShareIntent
 import app.tingyu.ui.TingYuApp
 import kotlinx.coroutines.launch
 
@@ -103,7 +104,8 @@ class MainActivity : ComponentActivity() {
                 launchedMusicLogin = challenge.id
                 try {
                     musicAccount.launch(Intent(this@MainActivity, MusicAccountActivity::class.java)
-                        .putExtra("source", challenge.source.name).putExtra("method", method.name).putExtra("challenge", challenge.id))
+                        .putExtra("source", challenge.source.name).putExtra("method", method.name).putExtra("challenge", challenge.id)
+                        .putExtra("comments", model.state.value.songComments?.login?.id == challenge.id))
                 } catch (_: android.content.ActivityNotFoundException) {
                     launchedMusicLogin = null
                     model.dismissMusicLogin(challenge.id)
@@ -160,6 +162,13 @@ class MainActivity : ComponentActivity() {
                         "无法读取音频，请重新导入后分享"
                     }
                     if (message != null) android.widget.Toast.makeText(this@MainActivity, message, android.widget.Toast.LENGTH_SHORT).show()
+                }
+            }
+            override fun shareApp(shareApk: Boolean) {
+                try {
+                    startActivity(appShareIntent(this@MainActivity, shareApk))
+                } catch (_: android.content.ActivityNotFoundException) {
+                    android.widget.Toast.makeText(this@MainActivity, "未找到可以接收分享的应用", android.widget.Toast.LENGTH_SHORT).show()
                 }
             }
             override fun openMusicPage(track: Track) {

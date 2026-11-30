@@ -50,11 +50,15 @@ internal suspend fun musicShareIntent(context: Context, track: Track, local: Loc
             send.type = "text/plain"
             send.putExtra(Intent.EXTRA_TEXT, listOf(title, page).filter(String::isNotBlank).joinToString("\n"))
         }
-        Intent.createChooser(send, "分享歌曲").apply {
-            context.packageManager.getLaunchIntentForPackage(context.packageName)?.component?.let { self ->
-                putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, arrayOf(self))
-            }
+        shareChooser(context, send, "分享歌曲").apply {
             if (local != null) addWeChatFileTargetIfNeeded(context, send)
+        }
+    }
+
+internal fun shareChooser(context: Context, send: Intent, title: String): Intent =
+    Intent.createChooser(send, title).apply {
+        context.packageManager.getLaunchIntentForPackage(context.packageName)?.component?.let { self ->
+            putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, arrayOf(self))
         }
     }
 

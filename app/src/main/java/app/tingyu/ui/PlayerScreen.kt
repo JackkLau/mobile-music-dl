@@ -5,12 +5,14 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Chat
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
@@ -31,6 +33,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
 import app.tingyu.model.*
+import kotlinx.coroutines.launch
 
 @Composable
 internal fun PlayerDialog(state: AppUiState, actions: AppActions) {
@@ -62,16 +65,42 @@ internal fun PlayerContent(state: AppUiState, actions: AppActions, embedded: Boo
     val track = player.track
     val local = state.library.any { it.track.id == track?.id }
     val pendingDownload = state.downloads.any { it.track.id == track?.id && it.status in listOf(DownloadStatus.QUEUED, DownloadStatus.DOWNLOADING, DownloadStatus.SAVING) }
-    var lyricsVisible by rememberSaveable(track?.id) { mutableStateOf(false) }
+    val pages = key(track?.id) { rememberPagerState { 2 } }
+    val scope = rememberCoroutineScope()
+    val lyricsVisible = pages.currentPage == 1
+    val tabs: @Composable () -> Unit = {
+        PlayerTabs(lyricsVisible) { lyrics -> scope.launch { pages.animateScrollToPage(if (lyrics) 1 else 0) } }
+    }
+    val share: @Composable () -> Unit = {
+        if (track != null) ActionIcon(Icons.Rounded.Share, "分享音乐") { actions.shareMusic(track) }
+    }
+    val commentsAndEdit: @Composable () -> Unit = {
+        if (track != null) {
+            ActionIcon(Icons.AutoMirrored.Rounded.Chat, "歌曲评论") { actions.openComments(track) }
+            ActionIcon(Icons.Rounded.Edit, "编辑歌曲信息") { actions.showMusicEditor(true) }
+        }
+    }
     BoxWithConstraints(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(TingYuColors.PlayerSurface, TingYuColors.Ink)))
         .then(if (embedded) Modifier else Modifier.statusBarsPadding().navigationBarsPadding())) {
         val compact = maxHeight < 500.dp
         val wideControls = compact && maxWidth >= 600.dp
         Column(Modifier.fillMaxSize()) {
-            Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(horizontal = 8.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                if (!embedded) ActionIcon(Icons.Rounded.KeyboardArrowDown, "收起播放器") { actions.showPlayer(false) }
-                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+            PlaybackTitleBar(sideWidth = if (wideControls) 192.dp else 84.dp,
+                modifier = Modifier.padding(horizontal = 8.dp),
+                leading = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (!embedded) ActionIcon(Icons.Rounded.KeyboardArrowDown, "收起播放器") { actions.showPlayer(false) }
+                        if (wideControls && track != null) tabs()
+                    }
+                },
+                trailing = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        share()
+                        if (wideControls) commentsAndEdit()
+                        PlaybackBrand(36.dp)
+                    }
+                }) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(if (lyricsVisible) track?.title.orEmpty() else "正在播放", style = MaterialTheme.typography.titleMedium,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(if (lyricsVisible) track?.artist.orEmpty().ifBlank { "歌手待补充" }
@@ -79,69 +108,31 @@ internal fun PlayerContent(state: AppUiState, actions: AppActions, embedded: Boo
                         style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                if (compact && track != null) PlayerTabs(lyricsVisible) { lyricsVisible = it }
-                if (track != null) ActionIcon(Icons.Rounded.Share, "分享音乐") { actions.shareMusic(track) }
-                ActionIcon(Icons.Rounded.Edit, "编辑歌曲信息", enabled = track != null) { actions.showMusicEditor(true) }
             }
             if (track == null) {
                 Box(Modifier.weight(1f).fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
                     Text("还没有正在播放的音频", style = MaterialTheme.typography.titleLarge)
                 }
             } else {
-                if (!compact) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
-                        PlayerTabs(lyricsVisible) { lyricsVisible = it }
+                if (!wideControls) {
+                    Box(Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                        Row(Modifier.align(Alignment.Center).fillMaxWidth().padding(horizontal = 96.dp),
+                            horizontalArrangement = Arrangement.Center) { tabs() }
+                        Row(Modifier.align(Alignment.CenterEnd)) { commentsAndEdit() }
                     }
                 }
-                // The active content owns its scrolling. Transport controls below are never list items.
-                if (lyricsVisible) {
-                    Column(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 24.dp)) {
-                        if (player.error != null) {
-                            TextButton(onClick = { actions.play(track, player.queue.ifEmpty { listOf(track) }) }, modifier = Modifier.fillMaxWidth()) {
-                                Text("播放中断 · 重新播放", color = MaterialTheme.colorScheme.error)
-                            }
-                        }
-                        LyricsPanel(state, actions, Modifier.weight(1f).fillMaxWidth(), compact = compact)
-                    }
-                } else {
-                    LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("player_list"),
-                        contentPadding = PaddingValues(horizontal = 24.dp, vertical = 16.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(20.dp)) {
-                        item {
-                            BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                val discSize = minOf(maxWidth, if (compact) 180.dp else 300.dp)
-                                val ink = TingYuColors.PlayerAccent
-                                Box(Modifier.size(discSize), contentAlignment = Alignment.Center) {
-                                    Canvas(Modifier.fillMaxSize()) {
-                                        val radius = size.minDimension / 2
-                                        drawCircle(ink.copy(alpha = 0.035f), radius)
-                                        listOf(0.98f, 0.92f, 0.86f).forEach { factor -> drawCircle(ink.copy(alpha = 0.12f), radius * factor, style = Stroke(1.dp.toPx())) }
-                                    }
-                                    Cover(track, discSize * 0.70f)
+                HorizontalPager(state = pages, key = { "${track.id}:$it" },
+                    modifier = Modifier.weight(1f).fillMaxWidth().testTag("player_pages")) { page ->
+                    if (page == 0) {
+                        PlayerCover(track, player, actions, local, pendingDownload, compact)
+                    } else {
+                        Column(Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
+                            if (player.error != null) {
+                                TextButton(onClick = { actions.play(track, player.queue.ifEmpty { listOf(track) }) }, modifier = Modifier.fillMaxWidth()) {
+                                    Text("播放中断 · 重新播放", color = MaterialTheme.colorScheme.error)
                                 }
                             }
-                        }
-                        item {
-                            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text(track.title, style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center)
-                                Text(track.artist.ifBlank { "歌手待补充" }, style = MaterialTheme.typography.bodyLarge,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
-                            }
-                        }
-                        if (player.error != null) {
-                            item {
-                                StatePanel(Icons.Rounded.ErrorOutline, "播放暂时中断", player.error, "重新播放",
-                                    { actions.play(track, player.queue.ifEmpty { listOf(track) }) }, error = true)
-                            }
-                        }
-                        item {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                                ActionIcon(if (local) Icons.Rounded.DownloadDone else Icons.Rounded.Download,
-                                    if (local) "已下载" else if (track.localOnly) "本地音频" else if (pendingDownload) "正在下载" else "下载音频",
-                                    enabled = !local && !pendingDownload && !track.localOnly) { actions.download(listOf(track)) }
-                                Text(if (local) "已下载 · 可离线播放" else if (track.localOnly) "本地音频" else if (pendingDownload) "下载中" else "下载音频",
-                                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
+                            LyricsPanel(state, actions, Modifier.weight(1f).fillMaxWidth(), compact = compact)
                         }
                     }
                 }
@@ -154,11 +145,63 @@ internal fun PlayerContent(state: AppUiState, actions: AppActions, embedded: Boo
 }
 
 @Composable
+private fun PlayerCover(track: Track, player: PlaybackState, actions: AppActions, local: Boolean, pendingDownload: Boolean, compact: Boolean) {
+    LazyColumn(Modifier.fillMaxSize().testTag("player_list"),
+        contentPadding = PaddingValues(horizontal = 24.dp, vertical = 16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(20.dp)) {
+        item {
+            BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                val discSize = minOf(maxWidth, if (compact) 180.dp else 300.dp)
+                val ink = TingYuColors.PlayerAccent
+                Box(Modifier.size(discSize), contentAlignment = Alignment.Center) {
+                    Canvas(Modifier.fillMaxSize()) {
+                        val radius = size.minDimension / 2
+                        drawCircle(ink.copy(alpha = 0.035f), radius)
+                        listOf(0.98f, 0.92f, 0.86f).forEach { factor -> drawCircle(ink.copy(alpha = 0.12f), radius * factor, style = Stroke(1.dp.toPx())) }
+                    }
+                    Cover(track, discSize * 0.70f)
+                }
+            }
+        }
+        item {
+            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(track.title, style = MaterialTheme.typography.headlineMedium, textAlign = TextAlign.Center)
+                Text(track.artist.ifBlank { "歌手待补充" }, style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+            }
+        }
+        if (player.error != null) {
+            item {
+                StatePanel(Icons.Rounded.ErrorOutline, "播放暂时中断", player.error, "重新播放",
+                    { actions.play(track, player.queue.ifEmpty { listOf(track) }) }, error = true)
+            }
+        }
+        item {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                ActionIcon(if (local) Icons.Rounded.DownloadDone else Icons.Rounded.Download,
+                    if (local) "已下载" else if (track.localOnly) "本地音频" else if (pendingDownload) "正在下载" else "下载音频",
+                    enabled = !local && !pendingDownload && !track.localOnly) { actions.download(listOf(track)) }
+                Text(if (local) "已下载 · 可离线播放" else if (track.localOnly) "本地音频" else if (pendingDownload) "下载中" else "下载音频",
+                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+@Composable
 private fun PlayerTabs(lyricsVisible: Boolean, onSelect: (Boolean) -> Unit) {
-    TextButton(onClick = { onSelect(false) }, modifier = Modifier.semantics { selected = !lyricsVisible },
-        colors = ButtonDefaults.textButtonColors(containerColor = if (!lyricsVisible) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)) { Text("封面") }
-    TextButton(onClick = { onSelect(true) }, modifier = Modifier.testTag("lyrics_tab").semantics { selected = lyricsVisible },
-        colors = ButtonDefaults.textButtonColors(containerColor = if (lyricsVisible) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)) { Text("歌词") }
+    for ((page, label) in listOf("封面", "歌词").withIndex()) {
+        val lyrics = page == 1
+        val active = lyricsVisible == lyrics
+        val tag = if (lyrics) Modifier.testTag("lyrics_tab") else Modifier
+        TextButton(onClick = { onSelect(lyrics) }, modifier = tag.semantics { selected = active },
+            contentPadding = PaddingValues(horizontal = 6.dp),
+            colors = ButtonDefaults.textButtonColors(
+                containerColor = if (active) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f) else Color.Transparent,
+                contentColor = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)) {
+            Text(label, textAlign = TextAlign.Center)
+        }
+    }
 }
 
 /** A measured sibling of the content area, so scrolling and long text cannot move transport controls. */

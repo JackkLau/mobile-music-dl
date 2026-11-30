@@ -89,14 +89,27 @@ fun TingYuApp(state: AppUiState, actions: AppActions) {
         }
         if (state.playerVisible) PlayerDialog(state, actions)
         if (state.queueVisible && !state.playerVisible) QueueSheet(state, actions)
-        state.musicLogin?.let { challenge ->
+        val login = state.musicLogin
+        state.songComments?.let { comments ->
+            key(comments.track.id, comments.source) {
+                val beforeLogin = rememberSaveableStateHolder()
+                if (login == null) beforeLogin.SaveableStateProvider("comments") {
+                    TingYuTheme(player = playbackTab || state.playerVisible) {
+                        SongCommentsSheet(comments, actions)
+                    }
+                }
+            }
+        }
+        login?.let { challenge ->
             val dismiss = { actions.dismissMusicLogin(challenge.id) }
             AlertDialog(
                 onDismissRequest = dismiss,
                 title = { Text("登录${challenge.source.label}") },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(challenge.title?.let { "《$it》需要登录。登录后会重新解析并继续下载。" }
+                        Text(if (state.songComments?.login?.id == challenge.id) {
+                            "登录后查看《${state.songComments.track.title}》的评论。"
+                        } else challenge.title?.let { "《$it》需要登录。登录后会重新解析并继续下载。" }
                             ?: "这个分享链接需要登录。登录后会重新解析并下载这首歌。")
                         Button(onClick = { actions.startMusicLogin(challenge, MusicLoginMethod.QR) }, modifier = Modifier.fillMaxWidth()) {
                             Text(MusicLoginMethod.QR.label)

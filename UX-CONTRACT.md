@@ -37,6 +37,7 @@
 | Song details | SongDetailsDialog + SongDetailsStore | Track 来源字段与本地歌曲信息 | 歌名/歌手修正、系统封面选择 | store + UI tests |
 | Lyrics | LyricsPanel + LyricsLookup + MusicCatalogRepository + LyricsRepository + SongDetailsStore | 本地 LRC/TXT、网易公开响应、LRCLIB | 自动精确匹配／手选版本、偏移、滚动、纯文本、纯音乐、空/错/等待 | parser/client/store + UI tests |
 | Artwork lookup | SongDetailsDialog + MusicCatalogRepository + SongFileImporter | 网易／QQ 公开目录与用户明确选择 | 专辑封面、歌手照片；本地缓存 | catalog + store + device tests |
+| 歌曲评论 | SongCommentsSheet + SongCommentsController + SongCommentsRepository | 所选音乐平台的账户及评论接口 | 原平台歌曲按编号打开，跨平台核对版本，可续页，登录后恢复 | 评论数据、状态与设备用例 |
 | Player transport | PlayerControls | PlaybackState / AppActions | 固定底部；短屏紧凑 | PlayerBottomControlsTest |
 
 ## Component behavior

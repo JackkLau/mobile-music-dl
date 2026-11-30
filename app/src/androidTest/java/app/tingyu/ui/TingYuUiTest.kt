@@ -13,6 +13,8 @@ import app.tingyu.data.bili.UserAgentProfile
 import app.tingyu.lyrics.LyricsDocument
 import app.tingyu.catalog.ArtworkCandidate
 import app.tingyu.catalog.LyricCandidate
+import app.tingyu.data.music.CommentSong
+import app.tingyu.data.music.SongComment
 import androidx.test.platform.app.InstrumentationRegistry
 import android.graphics.Bitmap
 import java.io.File
@@ -522,7 +524,115 @@ class TingYuUiTest {
         compose.onNodeWithText("手机号快捷登录").assertDoesNotExist()
     }
 
+    @Test fun commentsOpenForLibrarySongAndKeepTheSelectedPlatformAndVersion() {
+        val actions = RecordingActions()
+        val state = mutableStateOf(AppUiState(tab = AppTab.LIBRARY, library = listOf(LocalTrack(track, "content://audio/1"))))
+        compose.setContent { TingYuApp(state.value, actions) }
+        val open = "查看《${track.title}》的评论"
+        compose.onNodeWithTag("library_list").performScrollToNode(hasContentDescription(open))
+        compose.onNodeWithContentDescription(open).performClick()
+        assertEquals(track to false, actions.commentTarget)
+        val first = CommentSong(MusicSource.QQ, "11", track.title, track.artist, "录音室版")
+        val live = first.copy(id = "22", album = "现场版")
+        val sheet = SongCommentsState(track, MusicSource.QQ, false, CommentPhase.CHOOSE_SONG, listOf(first, live))
+        compose.runOnIdle { state.value = state.value.copy(songComments = sheet) }
+        compose.onNodeWithText("QQ音乐").assertIsSelected()
+        compose.onNodeWithText("网易云音乐").performClick()
+        assertEquals(MusicSource.NETEASE, actions.commentSource)
+        compose.onNodeWithText("现场版", substring = true).performClick()
+        assertEquals(live, actions.commentVersion)
+        compose.runOnIdle { state.value = state.value.copy(songComments = sheet.copy(phase = CommentPhase.READY, song = live,
+            comments = listOf(SongComment("1", "听众甲", "这一版的前奏很好听。", 3)), hasMore = true)) }
+        compose.onNodeWithText("听众甲").assertIsDisplayed()
+        compose.onNodeWithText("这一版的前奏很好听。").assertIsDisplayed()
+        captureScreenshot("song-comments")
+        compose.onNodeWithText("加载更多").performClick()
+        assertEquals(1, actions.commentPages)
+        compose.onNodeWithContentDescription("关闭歌曲评论").performClick()
+        assertTrue(actions.commentsClosed)
+    }
+
+    @Test fun playerCommentsUseCommentLoginPromptAndRecoverableStates() {
+        val actions = RecordingActions()
+        val sheet = SongCommentsState(track, MusicSource.NETEASE, true, CommentPhase.LOGIN_REQUIRED)
+        val state = mutableStateOf(AppUiState(playerVisible = true, playback = PlaybackState(track = track), songComments = sheet))
+        compose.setContent { TingYuApp(state.value, actions) }
+        compose.onNodeWithText("登录网易云音乐").performClick()
+        assertEquals(1, actions.commentLogins)
+        val challenge = MusicLoginChallenge(MusicSource.NETEASE, "comments-test", track.title)
+        compose.runOnIdle { state.value = state.value.copy(songComments = sheet.copy(login = challenge)) }
+        compose.onNodeWithText("登录后查看《${track.title}》的评论。").assertIsDisplayed()
+        compose.onNodeWithText("手机号快捷登录").performClick()
+        assertEquals(challenge to MusicLoginMethod.PHONE, actions.musicLogin)
+        compose.runOnIdle { state.value = state.value.copy(songComments = sheet.copy(phase = CommentPhase.ERROR, error = "网络不可用")) }
+        compose.onNodeWithText("网络不可用").assertIsDisplayed()
+        compose.onNodeWithText("重试").performClick()
+        assertEquals(1, actions.commentRetries)
+        compose.runOnIdle { state.value = state.value.copy(songComments = sheet.copy(phase = CommentPhase.READY)) }
+        compose.onNodeWithText("这首歌暂无评论").assertIsDisplayed()
+    }
+
+    @Test fun downloadedTrackHeaderAndLyricsStayCenteredAcrossBothPlayerEntrances() {
+        val song = track.copy(title = "オーブの祈り", artist = "2016 欧布奥特曼", durationMs = 322_000)
+        val state = mutableStateOf(AppUiState(tab = AppTab.PLAYER, library = listOf(LocalTrack(song, "content://audio/42")),
+            playback = PlaybackState(track = song, queue = listOf(song), durationMs = song.durationMs, positionMs = 124_000),
+            lyrics = LyricsDocument(syncedText = "[02:04]用于手势验证的歌词", source = "本地导入")))
+        val actions = RecordingActions()
+        compose.setContent { TingYuApp(state.value, actions) }
+        fun centered(text: String) {
+            val viewport = compose.onNodeWithTag("player_pages").fetchSemanticsNode().boundsInRoot
+            val label = compose.onNode(hasText(text) and hasAnyAncestor(hasTestTag("playback_title_bar")))
+                .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            assertEquals(text, viewport.center.x, label.center.x, 1f)
+        }
+        for (fullScreen in listOf(false, true)) {
+            compose.runOnIdle { state.value = state.value.copy(playerVisible = fullScreen) }
+            centered("正在播放")
+            centered("已下载 · 可离线播放")
+            if (!fullScreen) captureScreenshot("offline-player-centered")
+            val controls = compose.onNodeWithTag("player_controls").fetchSemanticsNode().boundsInRoot
+            compose.onNodeWithTag("player_list").performTouchInput { swipeLeft() }
+            centered(song.title)
+            centered(song.artist)
+            compose.onNodeWithText("用于手势验证的歌词").assertIsDisplayed()
+            compose.onNodeWithTag("lyrics_lines").performTouchInput { swipeRight() }
+            centered("正在播放")
+            assertEquals(controls, compose.onNodeWithTag("player_controls").fetchSemanticsNode().boundsInRoot)
+        }
+    }
+
+    @Test fun anonymousUserCanShareTheAppPackageOrOfficialLinksFromMine() {
+        val actions = RecordingActions()
+        compose.setContent { TingYuApp(AppUiState(tab = AppTab.MINE), actions) }
+        compose.onNodeWithTag("account_list").performScrollToNode(hasText("分享应用"))
+        compose.onNodeWithText("分享应用").performClick()
+        compose.onNodeWithText("取消").performClick()
+        assertNull(actions.appShare)
+        compose.onNodeWithText("分享应用").performClick()
+        compose.onNodeWithText("发送当前安装包", substring = true).assertIsDisplayed().performClick()
+        assertEquals(true, actions.appShare)
+        compose.onNodeWithText("分享应用").performClick()
+        compose.onNodeWithText("分享官方下载链接").performClick()
+        assertEquals(false, actions.appShare)
+    }
+
     private class RecordingActions : AppActions {
+        var appShare: Boolean? = null
+        override fun shareApp(shareApk: Boolean) { appShare = shareApk }
+        var commentTarget: Pair<Track, Boolean>? = null
+        var commentSource: MusicSource? = null
+        var commentVersion: CommentSong? = null
+        var commentPages = 0
+        var commentLogins = 0
+        var commentRetries = 0
+        var commentsClosed = false
+        override fun openComments(track: Track, followPlayback: Boolean) { commentTarget = track to followPlayback }
+        override fun selectCommentSource(source: MusicSource) { commentSource = source }
+        override fun selectCommentSong(song: CommentSong) { commentVersion = song }
+        override fun loadMoreComments() { commentPages++ }
+        override fun loginForComments() { commentLogins++ }
+        override fun retryComments() { commentRetries++ }
+        override fun closeComments() { commentsClosed = true }
         var inputValue: String? = null
         var parseCount = 0
         var musicLogin: Pair<MusicLoginChallenge, MusicLoginMethod>? = null

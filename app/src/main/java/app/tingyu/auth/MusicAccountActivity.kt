@@ -27,6 +27,7 @@ import androidx.webkit.WebViewFeature
 import app.tingyu.data.bili.DESKTOP_UA
 import app.tingyu.data.bili.MOBILE_UA
 import app.tingyu.data.music.MusicLogin
+import app.tingyu.data.music.SongCommentsRepository
 import app.tingyu.model.MusicLoginMethod
 import app.tingyu.model.MusicSource
 import app.tingyu.ui.TingYuTheme
@@ -34,6 +35,7 @@ import java.security.MessageDigest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 internal object MusicWebSession {
@@ -47,7 +49,13 @@ internal object MusicWebSession {
     private fun manager(source: MusicSource) = if (supported())
         ProfileStore.getInstance().getProfile(profile(source))?.cookieManager else null
 
-    fun read(source: MusicSource): String {
+    private fun commentCookie(source: MusicSource, url: HttpUrl): String {
+        if (!SongCommentsRepository.permitsSession(source, url)) return ""
+        return MusicLogin.sessionCookie(source, manager(source)?.getCookie(url.toString()).orEmpty())
+    }
+
+    fun read(source: MusicSource, forComments: Boolean = false): String {
+        if (forComments) return commentCookie(source, SongCommentsRepository.sessionCheckUrl(source))
         val endpoint = if (source == MusicSource.NETEASE) "https://music.163.com/api/song/enhance/download/url"
             else "https://u.y.qq.com/cgi-bin/musicu.fcg"
         return MusicLogin.sessionCookie(source, manager(source)?.getCookie(endpoint).orEmpty())
@@ -55,7 +63,10 @@ internal object MusicWebSession {
 
     suspend fun cookie(source: MusicSource): String = withContext(Dispatchers.Main.immediate) { read(source) }
 
-    fun fingerprint(source: MusicSource): String = read(source).takeIf(String::isNotEmpty)?.let {
+    suspend fun cookie(source: MusicSource, url: HttpUrl): String =
+        withContext(Dispatchers.Main.immediate) { commentCookie(source, url) }
+
+    fun fingerprint(source: MusicSource, forComments: Boolean = false): String = read(source, forComments).takeIf(String::isNotEmpty)?.let {
         val keys = it.split("; ").filter { field -> field.substringBefore('=') in setOf("MUSIC_U", "qm_keyst", "qqmusic_key") }
         android.util.Base64.encodeToString(MessageDigest.getInstance("SHA-256").digest(keys.joinToString("; ").toByteArray()), android.util.Base64.NO_WRAP)
     }.orEmpty()
@@ -69,6 +80,7 @@ class MusicAccountActivity : ComponentActivity() {
         val source = MusicSource.entries.firstOrNull { it.name == intent.getStringExtra("source") && it != MusicSource.BILIBILI }
             ?: run { finish(); return }
         val challenge = intent.getStringExtra("challenge")
+        val forComments = intent.getBooleanExtra("comments", false)
         val initialMethod = MusicLoginMethod.entries.firstOrNull { it.name == intent.getStringExtra("method") } ?: MusicLoginMethod.QR
         setContent {
             TingYuTheme {
@@ -77,10 +89,10 @@ class MusicAccountActivity : ComponentActivity() {
                 var cleared by remember { mutableStateOf(false) }
                 val supported = remember { MusicWebSession.supported() }
                 // Persist only the fingerprint across recreation. A stale cookie must not immediately resume the task.
-                val baseline = rememberSaveable { MusicWebSession.fingerprint(source) }
+                val baseline = rememberSaveable { MusicWebSession.fingerprint(source, forComments) }
                 var hasSession by remember { mutableStateOf(false) }
                 val complete = {
-                    if (!isFinishing && MusicWebSession.read(source).isNotEmpty()) {
+                    if (!isFinishing && MusicWebSession.read(source, forComments).isNotEmpty()) {
                         MusicWebSession.flush(source)
                         setResult(Activity.RESULT_OK, Intent().putExtra("challenge", challenge))
                         finish()
@@ -91,7 +103,7 @@ class MusicAccountActivity : ComponentActivity() {
                         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
                             var last = ""
                             while (!isFinishing) {
-                                val now = MusicWebSession.fingerprint(source)
+                                val now = MusicWebSession.fingerprint(source, forComments)
                                 hasSession = now.isNotEmpty()
                                 if (hasSession && now != last) MusicWebSession.flush(source)
                                 if (challenge != null && hasSession && now != baseline && now == last) complete()

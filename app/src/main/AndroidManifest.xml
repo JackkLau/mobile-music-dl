@@ -31,6 +31,12 @@
         android:usesCleartextTraffic="false"
         android:theme="@style/Theme.TingYu">
         <provider
+            android:name=".sharing.InstalledApkProvider"
+            android:authorities="${applicationId}.sharing"
+            android:exported="false">
+            <grant-uri-permission android:path="${sharedApkPath}" />
+        </provider>
+        <provider
             android:name=".update.UpdateFileProvider"
             android:authorities="${applicationId}.updates"
             android:exported="false"

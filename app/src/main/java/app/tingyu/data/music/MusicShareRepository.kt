@@ -129,7 +129,21 @@ internal class MusicShareRepository(
             expectedBytes = size, source = song.source)
     }
 
-    private suspend fun qqDetail(song: SongLink, cookie: String = "") = qq("music.pf_song_detail_svr", "get_song_detail_yqq", buildJsonObject {
+    internal suspend fun qqDetailWithLoginFallback(song: SongLink): JsonObject {
+        try {
+            return qqDetail(song, "")
+        } catch (_: MusicLoginRequired) {
+            // The detail API and the comments API have different hosts and session cookie scopes.
+            val raw = session(MusicSource.QQ)
+            val cookie = MusicLogin.sessionCookie(MusicSource.QQ, raw)
+            val recovery = "QQ音乐未授权读取歌曲资料，请在「解析」页重新解析并登录，或切换到网易云音乐查看评论"
+            if (cookie.isEmpty() || cookie.any { it.code !in 32..126 }) throw IOException(recovery)
+            return try { qqDetail(song, cookie) }
+            catch (_: MusicLoginRequired) { throw IOException(recovery) }
+        }
+    }
+
+    private suspend fun qqDetail(song: SongLink, cookie: String) = qq("music.pf_song_detail_svr", "get_song_detail_yqq", buildJsonObject {
         if (song.numericQqId) put("song_id", song.id.toLong()) else put("song_mid", song.id)
         put("song_type", 0)
     }, cookie).obj("track_info")
@@ -155,7 +169,7 @@ internal class MusicShareRepository(
             MusicSource.QQ -> url.host == "u.y.qq.com" && url.encodedPath == "/cgi-bin/musicu.fcg"
             else -> false
         }
-        if (accountEndpoint && cookie.isNotBlank()) headers["Cookie"] = cookie
+        if ((accountEndpoint || SongCommentsRepository.permitsSession(source, url)) && cookie.isNotBlank()) headers["Cookie"] = cookie
         val response = try { transport.get(url, headers) } catch (e: IOException) { throw IOException("无法连接${source.label}，请检查网络后重试",e) }
         if (response.status == 401) throw MusicLoginRequired(source, "HTTP 401")
         if (response.status in 300..399) MusicLogin.checkRedirect(source, response.location?.let(url::resolve), "HTTP ${response.status}")
@@ -168,7 +182,7 @@ internal class MusicShareRepository(
             ?: throw IOException("平台返回了不同的歌曲，请重新分享")
     }
 
-    private suspend fun json(url: HttpUrl, source: MusicSource, cookie: String = ""): JsonObject {
+    internal suspend fun json(url: HttpUrl, source: MusicSource, cookie: String = ""): JsonObject {
         val response = get(url, source, cookie)
         if (response.status !in 200..299) throw IOException("${source.label}请求失败（HTTP ${response.status}）")
         return try { Json.parseToJsonElement(response.text).jsonObject }

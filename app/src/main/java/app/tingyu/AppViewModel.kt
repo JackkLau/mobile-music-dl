@@ -1,6 +1,7 @@
 package app.tingyu
 
 import app.tingyu.data.bili.BiliLinkParser
+import app.tingyu.data.music.CommentSong
 import app.tingyu.data.music.MusicLoginRequired
 import app.tingyu.data.music.MusicShareLink
 import android.app.Application
@@ -18,6 +19,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import app.tingyu.auth.LoginActivity
+import app.tingyu.auth.MusicWebSession
 import app.tingyu.catalog.ArtworkCandidate
 import app.tingyu.catalog.LyricCandidate
 import app.tingyu.data.bili.UserAgentProfile
@@ -46,14 +48,27 @@ import kotlinx.serialization.json.Json
 class AppViewModel(application: Application, private val savedStateHandle: SavedStateHandle) : AndroidViewModel(application), AppActions {
     private val container = (application as MusicApp).container
     private val restoredLogin = savedStateHandle.get<String>("music_parse_login")?.let { Json.decodeFromString<MusicLoginChallenge>(it) }
+    private val restoredCommentLogin = savedStateHandle.get<String>("song_comment_login")?.let { Json.decodeFromString<PendingCommentLogin>(it) }
     private val mutable = MutableStateFlow(AppUiState(
         tab = savedStateHandle.get<String>("destination")?.let { name -> AppTab.entries.find { it.name == name } }
             ?: if (restoredLogin == null) AppTab.PLAYER else AppTab.PARSE,
         parseLogin = restoredLogin, input = restoredLogin?.parseUrl.orEmpty(), linkSource = restoredLogin?.source ?: MusicSource.BILIBILI,
+        songComments = restoredCommentLogin?.restore(),
+        playerVisible = restoredCommentLogin?.followPlayback == true &&
+            savedStateHandle.get<String>("destination")?.let { it != AppTab.PLAYER.name } == true,
         debugAvailable = container.debugSettings.available,
         debugSettings = container.debugSettings.state.value,
     ))
     val state = mutable.asStateFlow()
+    private val commentController = SongCommentsController(viewModelScope,
+        signedIn = { source -> runCatching { MusicWebSession.read(source, forComments = true).isNotEmpty() }.getOrDefault(false) },
+        songs = container.songComments::songs, comments = container.songComments::comments, restored = restoredCommentLogin,
+    ) { next ->
+        savedStateHandle["song_comment_login"] = next?.login?.let {
+            Json.encodeToString(PendingCommentLogin(next.track, next.followPlayback, it, next.song))
+        }
+        mutable.update { it.copy(songComments = next) }
+    }
     private val localOperations = LocalLibraryOperations(savedStateHandle["pending_local_deletion"]) {
         savedStateHandle["pending_local_deletion"] = it
     }
@@ -156,6 +171,7 @@ class AppViewModel(application: Application, private val savedStateHandle: Saved
     private var sharedLinkWaitingForEditor = false
 
     fun receiveShare(value: String) {
+        closeComments()
         input(value)
         sharedLinkWaitingForEditor = true
         showSharedLinkWhenReady()
@@ -211,9 +227,26 @@ class AppViewModel(application: Application, private val savedStateHandle: Saved
     }
     override fun loginForDownload(id: String) { manageDownload { container.downloads.requestMusicLogin(id) } }
 
+    override fun openComments(track: Track, followPlayback: Boolean) {
+        val target = container.songDetails.apply(track)
+        if (followPlayback && mutable.value.playback.track?.id != target.id) return
+        commentController.open(target, followPlayback)
+    }
+    override fun closeComments() = commentController.close()
+    override fun selectCommentSource(source: MusicSource) = commentController.selectSource(source)
+    override fun selectCommentSong(song: CommentSong) = commentController.selectSong(song)
+    override fun chooseCommentVersion() = commentController.chooseVersion()
+    override fun retryComments() = commentController.retry()
+    override fun loadMoreComments() = commentController.loadMore()
+    override fun loginForComments() = commentController.requestLogin()
+
     override fun dismissMusicLogin(id: String) = finishMusicLogin(id, signedIn = false)
 
     fun finishMusicLogin(id: String, signedIn: Boolean) {
+        if (id.startsWith("comments-")) {
+            commentController.finishLogin(id, signedIn)
+            return
+        }
         val parse = mutable.value.parseLogin
         if (parse?.id == id) {
             if (signedIn) parseLink(afterLogin = true, resumeUrl = parse.parseUrl) else setParseLogin(null)
@@ -239,6 +272,7 @@ class AppViewModel(application: Application, private val savedStateHandle: Saved
         }
     }
     override fun tab(destination: AppTab) {
+        if (destination != mutable.value.tab) closeComments()
         if (mutable.value.developerVisible) showDeveloperTools(false)
         debugGate.reset()
         savedStateHandle["destination"] = destination.name
@@ -293,7 +327,10 @@ class AppViewModel(application: Application, private val savedStateHandle: Saved
         player.repeatMode = when(next) { PlayMode.REPEAT_ONE -> Player.REPEAT_MODE_ONE; PlayMode.REPEAT_ALL, PlayMode.SHUFFLE -> Player.REPEAT_MODE_ALL; else -> Player.REPEAT_MODE_OFF }
         syncPlayback()
     }
-    override fun showPlayer(show: Boolean) { mutable.update { it.copy(playerVisible = show) } }
+    override fun showPlayer(show: Boolean) {
+        if (!show && mutable.value.songComments?.followPlayback == true) closeComments()
+        mutable.update { it.copy(playerVisible = show) }
+    }
     override fun showQueue(show: Boolean) { mutable.update { it.copy(queueVisible = show) } }
     override fun showMusicEditor(show: Boolean) {
         if (!show && !mutable.value.musicSaving) cancelCoverSearch()
@@ -798,6 +835,8 @@ class AppViewModel(application: Application, private val savedStateHandle: Saved
         val queue = (0 until player.mediaItemCount).mapNotNull { TrackMedia.track(player.getMediaItemAt(it)) }.map(container.songDetails::apply)
         val current = TrackMedia.track(player.currentMediaItem)?.let(container.songDetails::apply)
         val changed = current?.id != mutable.value.playback.track?.id
+        // A newly connected service may briefly expose an empty queue before restoring its saved track.
+        if (current != null || changed) commentController.playbackChanged(current)
         if (changed) cancelLyrics()
         val duration = player.duration.takeIf { it != C.TIME_UNSET && it >= 0 } ?: current?.durationMs ?: 0
         val mode = when {

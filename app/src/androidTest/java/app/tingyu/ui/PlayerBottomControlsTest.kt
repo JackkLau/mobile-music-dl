@@ -1,6 +1,10 @@
 package app.tingyu.ui
 
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.unit.dp
@@ -28,6 +32,48 @@ class PlayerBottomControlsTest {
     @get:Rule val compose = createComposeRule()
     private val track = Track("BV1test000001", 101, "合成歌曲", "测试歌手", durationMs = 180_000)
     private val second = track.copy(bvid = "BV1test000002", cid = 102, title = "下一首合成歌曲")
+
+    @Test fun narrowHomeCentersBothHeadingsAndKeepsBrandOnTheRight() {
+        val actions = RecordingActions()
+        val current = mutableStateOf(AppUiState())
+        compose.setContent {
+            TingYuTheme {
+                Box(Modifier.width(320.dp).fillMaxHeight()) { PlaybackHome(current.value, actions) }
+            }
+        }
+        fun assertHeader(title: String) {
+            val bar = compose.onNodeWithTag("playback_title_bar").fetchSemanticsNode().boundsInRoot
+            val heading = compose.onNodeWithText(title).fetchSemanticsNode().boundsInRoot
+            val brand = compose.onNodeWithTag("playback_brand").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            assertEquals(bar.center.x, heading.center.x, 1f)
+            assertTrue(heading.right < brand.left && brand.right <= bar.right)
+        }
+        assertHeader("微乐")
+        compose.onNodeWithText("使用说明").assertIsDisplayed()
+        compose.runOnIdle { current.value = state() }
+        assertHeader("正在播放")
+        compose.onNodeWithContentDescription("歌曲评论").assertIsDisplayed().performClick()
+        assertEquals(track, actions.comments)
+        compose.onNodeWithContentDescription("分享音乐").assertIsDisplayed()
+        compose.onNodeWithContentDescription("编辑歌曲信息").assertIsDisplayed()
+    }
+
+    @Test fun swipeOpensLyricsAndReturnsToTheCoverWithoutChangingSongs() {
+        val actions = RecordingActions()
+        compose.setContent { PlayerDialog(state().copy(lyrics = LyricsDocument(
+            syncedText = "[00:05]开头的歌词\n[01:20]第二段歌词", source = "本地导入")), actions) }
+        val original = controlsBounds()
+        compose.onNodeWithTag("player_list").performTouchInput { swipeLeft() }
+        compose.onNodeWithTag("lyrics_tab").assertIsSelected()
+        compose.onNodeWithText("开头的歌词").assertIsDisplayed().performClick()
+        assertEquals(listOf(5000L), actions.seeks)
+        assertSameBounds(original)
+        compose.onNodeWithTag("lyrics_lines").performTouchInput { swipeRight() }
+        compose.onNodeWithText("封面").assertIsSelected()
+        compose.onNodeWithTag("player_list").assertIsDisplayed()
+        assertSameBounds(original)
+        assertEquals(0, actions.next + actions.previous + actions.toggles)
+    }
 
     @Test fun longSongDetailsScrollWithoutMovingOrDisablingTransport() {
         val actions = RecordingActions()
@@ -169,6 +215,7 @@ class PlayerBottomControlsTest {
         var modes = 0
         var queues = 0
         var retries = 0
+        var comments: Track? = null
         val seeks = mutableListOf<Long>()
         override fun next() { next++ }
         override fun previous() { previous++ }
@@ -177,6 +224,7 @@ class PlayerBottomControlsTest {
         override fun showQueue(show: Boolean) { if (show) queues++ }
         override fun seek(positionMs: Long) { seeks += positionMs }
         override fun play(track: Track, queue: List<Track>) { retries++ }
+        override fun openComments(track: Track, followPlayback: Boolean) { comments = track }
     }
 
     companion object {

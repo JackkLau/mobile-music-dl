@@ -6,11 +6,31 @@ import app.tingyu.data.bili.UserAgentProfile
 import app.tingyu.lyrics.LyricsDocument
 import app.tingyu.catalog.ArtworkCandidate
 import app.tingyu.catalog.LyricCandidate
+import app.tingyu.data.music.CommentSong
+import app.tingyu.data.music.SongComment
 
 enum class MusicLoginMethod(val label: String) { QR("二维码登录"), PHONE("手机号快捷登录") }
 
 @kotlinx.serialization.Serializable
 data class MusicLoginChallenge(val source: MusicSource, val id: String, val title: String? = null, val parseUrl: String? = null)
+
+enum class CommentPhase { LOADING, LOGIN_REQUIRED, NO_MATCH, CHOOSE_SONG, READY, ERROR }
+
+data class SongCommentsState(
+    val track: Track,
+    val source: MusicSource,
+    val followPlayback: Boolean,
+    val phase: CommentPhase = CommentPhase.LOADING,
+    val candidates: List<CommentSong> = emptyList(),
+    val song: CommentSong? = null,
+    val comments: List<SongComment> = emptyList(),
+    val error: String? = null,
+    val login: MusicLoginChallenge? = null,
+    val hasMore: Boolean = false,
+    val loadingMore: Boolean = false,
+    val moreError: String? = null,
+    val moreLoginRequired: Boolean = false,
+)
 
 enum class AppTab(val label: String) {
     PLAYER("播放"), PARSE("解析"), LIBRARY("音乐库"), DOWNLOADS("下载"), MINE("我的"),
@@ -41,6 +61,7 @@ data class AppUiState(
     val tab: AppTab = AppTab.PLAYER,
     val playerVisible: Boolean = false,
     val queueVisible: Boolean = false,
+    val songComments: SongCommentsState? = null,
     val lyrics: LyricsDocument? = null,
     val lyricsLoading: Boolean = false,
     val lyricsError: String? = null,
@@ -66,7 +87,7 @@ data class AppUiState(
     val probeLines: List<String> = emptyList(),
     val probeError: String? = null,
 ) {
-    val musicLogin: MusicLoginChallenge? get() = parseLogin ?: downloads.firstNotNullOfOrNull { task ->
+    val musicLogin: MusicLoginChallenge? get() = songComments?.login ?: parseLogin ?: downloads.firstNotNullOfOrNull { task ->
         task.loginRequestId?.takeIf { task.status == DownloadStatus.FAILED }?.let {
             MusicLoginChallenge(task.track.source, it, title = task.track.title)
         }
@@ -74,6 +95,14 @@ data class AppUiState(
 }
 
 interface AppActions {
+    fun openComments(track: Track, followPlayback: Boolean = true) {}
+    fun closeComments() {}
+    fun selectCommentSource(source: MusicSource) {}
+    fun selectCommentSong(song: CommentSong) {}
+    fun chooseCommentVersion() {}
+    fun retryComments() {}
+    fun loadMoreComments() {}
+    fun loginForComments() {}
     fun selectDownloadFolder() {}
     fun resetDownloadFolder() {}
     fun startMusicLogin(challenge: MusicLoginChallenge, method: MusicLoginMethod) {}
@@ -83,6 +112,7 @@ interface AppActions {
     fun chooseLinkSource(source: MusicSource)
     fun openMusicPage(track: Track) {}
     fun shareMusic(track: Track) {}
+    fun shareApp(shareApk: Boolean) {}
     fun clearParse()
     fun parse()
     fun loadMore()
